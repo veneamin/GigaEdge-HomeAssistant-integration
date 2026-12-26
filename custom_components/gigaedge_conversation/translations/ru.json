@@ -1,0 +1,20 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "GigaEdge bridge",
+        "description": "Адрес моста GigaEdge (offline_assistant_demo в текстовом режиме).",
+        "data": {
+          "url": "Мост",
+          "timeout": "Таймаут, с"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Мост не отвечает на /health"
+    },
+    "abort": {
+      "already_configured": "Этот мост уже добавлен"
+    }
+  }
+}

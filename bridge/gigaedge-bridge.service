@@ -1,0 +1,25 @@
+[Unit]
+Description=GigaEdge bridge for Home Assistant Assist (offline_assistant_demo in text mode)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/gigaedge-bridge
+# Каталог GigaEdge SDK, где лежат build/ и example/offline_assistant
+Environment=GIGA_EDGE_SDK=%h/giga-edge-sdk
+# MCP-эндпоинт Home Assistant; 127.0.0.1 — если мост на том же хосте, что HA
+Environment=GIGA_EDGE_HA_URL=http://127.0.0.1:8123/api/mcp/assist
+# Внешняя LLM для эскалации (раскомментировать при собранном патче escalation.patch)
+#Environment=GIGA_EDGE_ESCALATE_URL=https://api.openai.com/v1/chat/completions
+#Environment=GIGA_EDGE_ESCALATE_MODEL=gpt-4o-mini
+Environment=GIGA_EDGE_ANSWER_TIMEOUT_S=120
+Environment=GIGA_EDGE_ESCALATE_TIMEOUT_S=30
+ExecStart=/bin/bash -lc 'export GIGA_EDGE_ESCALATE_TOKEN=$(cat %h/.config/gigaedge/escalate_key 2>/dev/null); exec /usr/bin/python3 %h/<REPO>/bridge/gigaedge_bridge.py --port 8791'
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

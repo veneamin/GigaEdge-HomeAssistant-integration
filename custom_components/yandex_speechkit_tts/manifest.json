@@ -1,0 +1,15 @@
+{
+  "domain": "yandex_speechkit_tts",
+  "name": "Yandex SpeechKit TTS",
+  "version": "0.1.0",
+  "config_flow": true,
+  "documentation": "https://yandex.cloud/ru/docs/speechkit/tts/",
+  "dependencies": [
+    "tts",
+    "http"
+  ],
+  "codeowners": [],
+  "iot_class": "cloud_polling",
+  "integration_type": "service",
+  "requirements": []
+}

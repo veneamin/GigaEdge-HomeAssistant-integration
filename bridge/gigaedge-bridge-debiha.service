@@ -1,0 +1,22 @@
+[Unit]
+Description=GigaEdge bridge for Home Assistant Assist (offline_assistant_demo in text mode, debiha)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/gigaedge-bridge
+Environment=GIGA_EDGE_SDK=%h/gigaedge/sdk
+Environment=GIGA_EDGE_HA_URL=http://127.0.0.1:8123/api/mcp/assist
+Environment=GIGA_EDGE_ESCALATE_URL=https://polza.ai/api/v1/chat/completions
+Environment=GIGA_EDGE_ESCALATE_MODEL=openai/gpt-4o-mini
+Environment=GIGA_EDGE_ANSWER_TIMEOUT_S=120
+Environment=GIGA_EDGE_ESCALATE_TIMEOUT_S=30
+ExecStart=/bin/bash -lc 'export GIGA_EDGE_ESCALATE_TOKEN=$(cat %h/.config/gigaedge/polza_key); exec /usr/bin/python3 %h/gigaedge-bridge/gigaedge_bridge.py --port 8791'
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,195 @@
+diff --git a/example/offline_assistant/main.cpp b/example/offline_assistant/main.cpp
+index 86e8084..fa305bb 100644
+--- a/example/offline_assistant/main.cpp
++++ b/example/offline_assistant/main.cpp
+@@ -14,6 +14,7 @@
+ // Documentation: README.md next to this file.
+ 
+ #include "bug_report.h"
++#include "escalation.h"
+ 
+ #include "giga_edge/lib/model_layout/model_layout.h"
+ #include "giga_edge/lib/runtime_manager/runtime_manager.h"
+@@ -61,13 +62,19 @@ using namespace giga_edge;
+ constexpr int kSampleRateHz = 16000;
+ constexpr int kChunkMs = 50;
+ // A turn is bounded by the graph itself (the session reply_timeout is 8 s); only a hung graph takes longer.
+-constexpr auto kReplyTimeout = std::chrono::seconds(15);
++constexpr auto kReplyTimeout = std::chrono::seconds(30);
+ constexpr auto kHouseTimeout = std::chrono::seconds(10);
+ const char* const kServerId = "ha";
+ constexpr std::string_view kReportCommand = "/report";
+ 
+ struct Args {
+   bool text = false;
++  std::string escalate_url;
++  std::string escalate_model;
++  std::string escalate_token;
++  int escalate_timeout_s = 60;
++  std::string mic_device = "default";
++  std::string speaker_device = "default";
+   std::string wav;
+   std::string ha_url = "http://127.0.0.1:8123/api/mcp/assist";
+   std::string model_dir = "example/offline_assistant/model";
+@@ -92,15 +99,35 @@ Args ParseArgs(int argc, char** argv) {
+       args.save_audio = argv[++i];
+     } else if (arg == "--report-dir" && i + 1 < argc) {
+       args.report_dir = argv[++i];
++    } else if (arg == "--mic-device" && i + 1 < argc) {
++      args.mic_device = argv[++i];
++    } else if (arg == "--speaker-device" && i + 1 < argc) {
++      args.speaker_device = argv[++i];
++    } else if (arg == "--escalate-url" && i + 1 < argc) {
++      args.escalate_url = argv[++i];
++    } else if (arg == "--escalate-model" && i + 1 < argc) {
++      args.escalate_model = argv[++i];
++    } else if (arg == "--escalate-token" && i + 1 < argc) {
++      args.escalate_token = argv[++i];
++    } else if (arg == "--escalate-timeout" && i + 1 < argc) {
++      args.escalate_timeout_s = std::atoi(argv[++i]);
+     } else if (arg.rfind("--", 0) == 0) {
+       throw std::runtime_error(
+         "usage: offline_assistant_demo [--text | --wav <file>] [--ha-url <url>] [--mute] [--save-audio <wav>] "
+-        "[--report-dir <dir>] [model dir]"
++        "[--report-dir <dir>] [--escalate-url <url> --escalate-model <name>] "
++        "[--mic-device <alsa> --speaker-device <alsa>] [model dir]"
+       );
+     } else {
+       args.model_dir = arg;
+     }
+   }
++  if (args.escalate_url.empty()) {
++    if (const char* value = std::getenv("GIGA_EDGE_ESCALATE_URL")) args.escalate_url = value;
++  }
++  if (args.escalate_model.empty()) {
++    if (const char* value = std::getenv("GIGA_EDGE_ESCALATE_MODEL")) args.escalate_model = value;
++  }
++  if (const char* value = std::getenv("GIGA_EDGE_ESCALATE_TOKEN")) args.escalate_token = value;
+   return args;
+ }
+ 
+@@ -173,9 +200,10 @@ std::string Answer(const AssistantSessionEvent& reply) {
+ // sound, and keeps them for --save-audio (PCM16 mono). The destructor waits for the playback and writes the file.
+ class Player {
+ public:
+-  Player(bool sound, std::string save_audio)
++  Player(bool sound, std::string save_audio, std::string speaker_device)
+     : sound_(sound)
+-    , save_audio_(std::move(save_audio)) {}
++    , save_audio_(std::move(save_audio))
++    , speaker_device_(std::move(speaker_device)) {}
+ 
+   ~Player() {
+     while (speaker_ && speaker_->IsPlaying()) {
+@@ -220,7 +248,7 @@ public:
+ #ifdef __APPLE__
+       speaker_ = CreateMacosSpeaker(audio.sample_rate, 1);
+ #else
+-      speaker_ = CreateAplaySpeaker(audio.sample_rate, 1, "default");
++      speaker_ = CreateAplaySpeaker(audio.sample_rate, 1, speaker_device_);
+ #endif
+     }
+     if (speaker_) {
+@@ -235,6 +263,7 @@ public:
+ private:
+   bool sound_;
+   std::string save_audio_;
++  std::string speaker_device_;
+   std::shared_ptr<ISpeaker> speaker_;
+   uint32_t sample_rate_ = 0;
+   std::vector<float> recorded_;
+@@ -278,7 +307,8 @@ public:
+         // A result without an open session (a reset) is not addressed to the client.
+         open_ = false;
+         replied_ = true;
+-        std::printf(">> answer: %s\n", Answer(event).c_str());
++        last_answer_ = Answer(event);
++        std::printf(">> answer: %s\n", last_answer_.c_str());
+         if (player_ && !event.text.empty()) {
+           speaking_ = true;
+           answered_ = std::chrono::steady_clock::now();
+@@ -307,6 +337,11 @@ public:
+     }
+   }
+ 
++  std::string LastAnswer() {
++    std::lock_guard lock(mutex_);
++    return last_answer_;
++  }
++
+   // After a clarifying question the graph opens a session by itself: the turn is over when none is open.
+   bool Replied() {
+     std::lock_guard lock(mutex_);
+@@ -325,6 +360,7 @@ private:
+   std::mutex mutex_;
+   std::condition_variable replied_cv_;
+   std::string text_;
++  std::string last_answer_;
+   bool manual_ = false;
+   bool open_ = false;
+   bool replied_ = true;
+@@ -352,6 +388,8 @@ std::optional<std::string> ReportComment(const std::string& line) {
+ 
+ int Run(const Args& args) {
+   EnsureNodesRegistered();
++  const escalation::Config escalation{args.escalate_url, args.escalate_model, args.escalate_token,
++                                     args.escalate_timeout_s};
+ 
+   // The parts and their versions come from meta.json of the model. The features enable the real versions of the
+   // offline_assistant parts (recognition, function calling), the text request and, if the model has the part, the
+@@ -364,7 +402,7 @@ int Run(const Args& args) {
+   // The subscription data is declared before the model: the graph is destroyed first and waits for its callbacks.
+   std::optional<Player> player;
+   if (synthesis) {
+-    player.emplace(args.sound, args.save_audio);
++    player.emplace(args.sound, args.save_audio, args.speaker_device);
+   }
+   Turns turns(player ? &*player : nullptr);
+   BugReports reports(args.report_dir);
+@@ -501,7 +539,7 @@ int Run(const Args& args) {
+ #ifdef __APPLE__
+     mic = CreateMacosMicrophone(kSampleRateHz, kChunkMs, on_chunk);
+ #else
+-    mic = CreateArecordMicrophone(kSampleRateHz, kChunkMs, "default", on_chunk);
++    mic = CreateArecordMicrophone(kSampleRateHz, kChunkMs, args.mic_device, on_chunk);
+ #endif
+   }
+ 
+@@ -533,6 +571,19 @@ int Run(const Args& args) {
+         stderr, "offline_assistant_demo: no answer in %lld s\n", static_cast<long long>(kReplyTimeout.count())
+       );
+       hung = true;
++    } else if (escalation.Enabled() && escalation::IsRefusal(turns.LastAnswer())) {
++      const auto started = std::chrono::steady_clock::now();
++      const std::string external = escalation::Ask(escalation, line);
++      const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now() - started
++      ).count();
++      if (external.empty()) {
++        std::printf(">> escalation: no answer from the external model (%lld ms)\n",
++                    static_cast<long long>(took));
++      } else {
++        std::printf(">> escalated: %s\n", external.c_str());
++        std::printf(">> escalated in %lld ms\n", static_cast<long long>(took));
++      }
+     }
+   }
+ 
+diff --git a/giga_edge/modules/smart_home_ha/src/actions.cpp b/giga_edge/modules/smart_home_ha/src/actions.cpp
+index 08a68b4..dea2c21 100644
+--- a/giga_edge/modules/smart_home_ha/src/actions.cpp
++++ b/giga_edge/modules/smart_home_ha/src/actions.cpp
+@@ -504,9 +504,12 @@ Completion Complete(const McpActionCompletion& completion) {
+           entities.push_back(&target);
+         }
+       }
++      // HA reports the composed name of the device and the entity, not the alias an assistant uses:
++      // for the alias "реле обогревателя на даче" the reply names "дача второй этаж реле". Comparing names would
++      // reject a write HA has already done. The target is pinned by the read that precedes the write, so here the
++      // exactly-one-entity reply with no failed targets is the confirmation.
+       if (
+         entities.size() != 1 || !(*entities[0])["id"].isString() || (*entities[0])["id"].asString().empty()
+-        || (*entities[0])["name"] != context["name"]
+       ) {
+         throw std::runtime_error("HA did not confirm the target");
+       }

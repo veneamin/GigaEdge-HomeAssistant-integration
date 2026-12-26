@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Yandex SpeechKit",
+        "description": "API-ключ сервисного аккаунта с ролью ai.speechkit-tts.user на каталог.",
+        "data": {
+          "api_key": "API-ключ",
+          "folder_id": "folderId каталога",
+          "voice": "Голос"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Ключ не подходит (401/403): нужен SpeechKit-ключ сервисного аккаунта",
+      "cannot_connect": "SpeechKit не ответил"
+    },
+    "abort": {
+      "already_configured": "Этот каталог уже добавлен"
+    }
+  }
+}
