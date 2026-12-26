@@ -37,6 +37,16 @@ REFUSAL_MARKERS = (
     "не умею", "только управля", "управляю умным домом", "управляю устройствами", "только с умным домом",
     "могу помочь только", "пошло не так",
 )
+# Маркеры «отравленного контекста»: демо живёт долго, и один неудачный вызов инструмента оседает в истории —
+# после этого модель повторяет «данные недоступны» на любой вопрос про это устройство. Лечится перезапуском демо.
+STALE_MARKERS = tuple(
+    marker.strip().lower()
+    for marker in os.environ.get(
+        "GIGA_EDGE_STALE_MARKERS",
+        "не удалось получить данные,устройство недоступно,устройства недоступны",
+    ).split(",")
+    if marker.strip()
+)
 
 
 class Demo:
@@ -127,12 +137,45 @@ class Demo:
                 if not line.startswith(">> "):
                     break
             self.turns += 1
+            if any(marker in (escalated or answer).lower() for marker in STALE_MARKERS):
+                # Один повтор с чистым контекстом: обычно со второго раза ответ нормальный.
+                self.restart("ответ-заглушка: %s" % (escalated or answer)[:80])
+                retry_started = time.time()
+                self.process.stdin.write(text.strip() + "\n")
+                self.process.stdin.flush()
+                retry_answer = None
+                while time.time() - retry_started < ANSWER_TIMEOUT_S:
+                    line = self._readline(1.0)
+                    if line is None:
+                        if self.process.poll() is not None:
+                            self.process = None
+                            break
+                        continue
+                    line = line.rstrip("\n")
+                    if line.startswith(ANSWER_PREFIX):
+                        retry_answer = line[len(ANSWER_PREFIX):]
+                        break
+                if retry_answer and not any(m in retry_answer.lower() for m in STALE_MARKERS):
+                    sys.stderr.write("[bridge] повтор с чистым контекстом дал ответ\n")
+                    return {
+                        "text": retry_answer,
+                        "intent_answer": retry_answer,
+                        "escalated": False,
+                        "retried": True,
+                        "elapsed_ms": int((time.time() - started) * 1000),
+                    }
             return {
                 "text": escalated or answer,
                 "intent_answer": answer,
                 "escalated": escalated is not None,
                 "elapsed_ms": int((time.time() - started) * 1000),
             }
+
+    def restart(self, reason: str) -> None:
+        """Перезапустить демо, чтобы стереть историю диалога."""
+        sys.stderr.write("[bridge] перезапуск демо: %s\n" % reason)
+        self.stop()
+        self.ensure()
 
     def stop(self) -> None:
         if self.process is None:
