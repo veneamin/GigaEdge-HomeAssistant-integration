@@ -28,7 +28,7 @@
 | `bridge/gigaedge_bridge.py` | держит демо GigaEdge в текстовом режиме, HTTP `POST /ask`, `GET /health` |
 | `bridge/gigaedge-bridge.service` | шаблон systemd user-unit |
 | `patches/escalation.h`, `patches/escalation.patch` | патч SDK: эскалация внедоменных вопросов во внешнюю модель |
-| `docs/` | архитектура, установка, настройка, разбор грабель |
+| `docs/` | архитектура, установка, настройка, wake word, разбор грабель |
 
 ## Что уже проверено на живом доме
 
@@ -69,7 +69,7 @@ cp -r custom_components/* /config/custom_components/   # в контейнере
 ```
 
 Подробно: [docs/install.md](docs/install.md). Настройка конвейера и голосов: [docs/configuration.md](docs/configuration.md).
-Если что-то не работает — [docs/troubleshooting.md](docs/troubleshooting.md), там собраны все грабли, на которые мы наступили.
+Wake word: [docs/wake-word.md](docs/wake-word.md). Если что-то не работает — [docs/troubleshooting.md](docs/troubleshooting.md), там собраны все грабли, на которые мы наступили.
 
 ## Требования
 
